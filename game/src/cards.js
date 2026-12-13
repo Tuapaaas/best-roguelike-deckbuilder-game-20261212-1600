@@ -1,5 +1,6 @@
-// The sigil pool of Emberfall Sigils: 36 collectible cards in three
-// archetypes (Burn, Block, Discard/Energy) plus Strength scaling.
+// The sigil pool of Emberfall Sigils: 46 collectible cards in four
+// archetypes (Burn, Block, Discard/Energy, Ash/Exhaust) plus Strength
+// scaling and Sigil Chain payoffs (Chain = cards played this turn).
 // Effects are data; combat.js interprets them. `up` overrides fields when
 // the card has been upgraded (+) at a rest site.
 
@@ -124,6 +125,38 @@ export const CARDS = [
   { id: 'crown-of-ash', name: 'Crown of Ash', cost: 2, type: 'power', rarity: 'rare', target: 'self', icon: 'star', hue: 45,
     text: 'Gain 3 Strength and 3 Regen.', fx: { str: 3, regen: 3 },
     up: { cost: 1, text: 'Gain 3 Strength and 3 Regen.', fx: { str: 3, regen: 3 } } },
+
+  // ---- Ash / Exhaust + Sigil Chain thread ----
+  { id: 'ashen-offering', name: 'Ashen Offering', cost: 0, type: 'skill', rarity: 'common', target: 'self', icon: 'offering', hue: 30,
+    text: 'Exhaust 1 card in hand. Gain 1 Energy.', fx: { exhaustHand: 1, energy: 1 },
+    up: { text: 'Exhaust 1 card in hand. Gain 1 Energy. Draw 1.', fx: { exhaustHand: 1, energy: 1, draw: 1 } } },
+  { id: 'cinder-tithe', name: 'Cinder Tithe', cost: 1, type: 'attack', rarity: 'common', target: 'enemy', icon: 'tithe', hue: 10,
+    text: 'Deal 5 damage. Exhaust 1 card in hand.', fx: { dmg: 5, exhaustHand: 1 },
+    up: { text: 'Deal 8 damage. Exhaust 1 card in hand.', fx: { dmg: 8, exhaustHand: 1 } } },
+  { id: 'ashfall-ward', name: 'Ashfall Ward', cost: 1, type: 'skill', rarity: 'common', target: 'self', icon: 'ashfall', hue: 215,
+    text: 'Gain 4 Block, +2 per Exhausted card.', fx: { block: 4, blockFromExhaust: 2 },
+    up: { text: 'Gain 6 Block, +3 per Exhausted card.', fx: { block: 6, blockFromExhaust: 3 } } },
+  { id: 'pyre-ledger', name: 'Pyre Ledger', cost: 1, type: 'power', rarity: 'uncommon', target: 'self', icon: 'ledger', hue: 40,
+    text: 'Whenever you Exhaust a card, gain 3 Block.', fx: { power: 'ash-ward' },
+    up: { cost: 0, text: 'Whenever you Exhaust a card, gain 3 Block.', fx: { power: 'ash-ward' } } },
+  { id: 'grave-ember', name: 'Grave Ember', cost: 1, type: 'attack', rarity: 'uncommon', target: 'enemy', icon: 'grave', hue: 345,
+    text: 'Deal 6 damage, +2 per Exhausted card.', fx: { dmg: 6, dmgFromExhaust: 2 },
+    up: { text: 'Deal 8 damage, +3 per Exhausted card.', fx: { dmg: 8, dmgFromExhaust: 3 } } },
+  { id: 'smoldering-pact', name: 'Smoldering Pact', cost: 0, type: 'skill', rarity: 'uncommon', target: 'self', icon: 'pact', hue: 280,
+    text: 'Lose 3 HP. Gain 2 Energy. Exhaust.', fx: { hpLoss: 3, energy: 2, exhaust: true },
+    up: { text: 'Lose 2 HP. Gain 2 Energy. Draw 1. Exhaust.', fx: { hpLoss: 2, energy: 2, draw: 1, exhaust: true } } },
+  { id: 'rekindle', name: 'Rekindle', cost: 1, type: 'skill', rarity: 'uncommon', target: 'self', icon: 'rekindle', hue: 52,
+    text: 'Return a random Exhausted card to hand. Exhaust.', fx: { rekindle: true, exhaust: true },
+    up: { cost: 0, text: 'Return a random Exhausted card to hand. Exhaust.', fx: { rekindle: true, exhaust: true } } },
+  { id: 'sigil-cascade', name: 'Sigil Cascade', cost: 1, type: 'attack', rarity: 'uncommon', target: 'enemy', icon: 'cascade', hue: 190,
+    text: 'Deal 4 damage. Chain 3+: deal 8 more.', fx: { dmg: 4, chainBonus: { at: 3, dmg: 8 } },
+    up: { text: 'Deal 6 damage. Chain 3+: deal 10 more.', fx: { dmg: 6, chainBonus: { at: 3, dmg: 10 } } } },
+  { id: 'emberstorm-sigil', name: 'Emberstorm Sigil', cost: 2, type: 'attack', rarity: 'rare', target: 'all', icon: 'storm', hue: 24,
+    text: 'Deal 3 to ALL twice. +1 hit per 2 Chain.', fx: { dmg: 3, hits: 2, chainHits: true },
+    up: { text: 'Deal 4 to ALL twice. +1 hit per 2 Chain.', fx: { dmg: 4, hits: 2, chainHits: true } } },
+  { id: 'heart-of-ashes', name: 'Heart of Ashes', cost: 2, type: 'power', rarity: 'rare', target: 'self', icon: 'ashheart', hue: 18,
+    text: 'At turn start, gain Block equal to Exhausted ×2.', fx: { power: 'ash-heart' },
+    up: { cost: 1, text: 'At turn start, gain Block equal to Exhausted ×2.', fx: { power: 'ash-heart' } } },
 ];
 
 export const CARD_BY_ID = Object.fromEntries(CARDS.map((c) => [c.id, c]));
@@ -164,6 +197,9 @@ export function cardPrice(card) {
 
 export function archetypeOf(card) {
   const fx = CARD_BY_ID[card.id].fx;
+  if (fx.exhaustHand || fx.dmgFromExhaust || fx.blockFromExhaust || fx.rekindle
+    || fx.power === 'ash-ward' || fx.power === 'ash-heart') return 'Ash';
+  if (fx.chainBonus || fx.chainHits) return 'Chain';
   if (fx.burn || fx.doubleBurn || fx.dmgFromBurn || fx.power === 'wildfire') return 'Burn';
   if (fx.block || fx.dmgFromBlock || fx.power === 'retain-block') return 'Block';
   if (fx.discard || fx.discardAllDraw || fx.energy) return 'Cycle';

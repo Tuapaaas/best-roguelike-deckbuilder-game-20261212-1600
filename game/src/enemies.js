@@ -25,7 +25,13 @@ export const ENEMIES = [
     moves: [{ kind: 'summon', summon: 'ember-imp' }, { kind: 'attack', amt: 14 }, { kind: 'defend', amt: 16 }, { kind: 'attack', amt: 9, hits: 2 }] },
   { id: 'obsidian-duelist', name: 'Obsidian Duelist', hp: [92, 104], art: 'duelist', hue: 255, tier: 3, elite: true,
     moves: [{ kind: 'attack', amt: 9, hits: 3 }, { kind: 'buff', status: 'str', amt: 2 }, { kind: 'attack', amt: 20 }, { kind: 'debuff', status: 'weak', amt: 2 }] },
-  { id: 'pyre-colossus', name: 'Pyre Colossus', hp: [168, 168], art: 'colossus', hue: 14, tier: 4, boss: true,
+  { id: 'soot-sprite', name: 'Soot Sprite', hp: [22, 28], art: 'sprite', hue: 160, tier: 1,
+    moves: [{ kind: 'debuff', status: 'weak', amt: 1 }, { kind: 'attack', amt: 5, hits: 2 }, { kind: 'buff', status: 'str', amt: 2 }] },
+  { id: 'chain-warden', name: 'Chain Warden', hp: [56, 66], art: 'warden', hue: 230, tier: 2,
+    moves: [{ kind: 'defend', amt: 14 }, { kind: 'attack', amt: 12 }, { kind: 'debuff', status: 'vuln', amt: 2 }, { kind: 'attack', amt: 7, hits: 2 }] },
+  { id: 'pyre-acolyte', name: 'Pyre Acolyte', hp: [36, 44], art: 'acolyte', hue: 320, tier: 2,
+    moves: [{ kind: 'buff', status: 'str', amt: 2, all: true }, { kind: 'attack', amt: 9 }, { kind: 'debuff', status: 'weak', amt: 2 }, { kind: 'summon', summon: 'soot-sprite' }] },
+  { id: 'pyre-colossus', name: 'Pyre Colossus', hp: [158, 158], art: 'colossus', hue: 14, tier: 4, boss: true,
     moves: [
       { kind: 'attack', amt: 16 }, { kind: 'summon', summon: 'ember-imp' },
       { kind: 'attack', amt: 10, hits: 2 }, { kind: 'defend', amt: 20 },
@@ -37,7 +43,7 @@ export const ENEMY_BY_ID = Object.fromEntries(ENEMIES.map((e) => [e.id, e]));
 
 export function spawnEnemy(id, rng, floorScale = 0) {
   const def = ENEMY_BY_ID[id];
-  const bonus = Math.round(floorScale * (def.boss ? 0 : 2.2));
+  const bonus = Math.round(floorScale * (def.boss ? 0 : 1.6));
   const hp = rng.int(def.hp[0], def.hp[1]) + bonus;
   return {
     uid: Math.random().toString(36).slice(2, 9),
@@ -80,9 +86,9 @@ export function intentLabel(intent, enemy) {
       const each = Math.max(0, Math.floor((intent.amt + enemy.str) * (enemy.weak > 0 ? 0.75 : 1)));
       return intent.hits > 1 ? `${each}×${intent.hits}` : `${each}`;
     }
-    case 'defend': return `${intent.amt}`;
-    case 'buff': return `+${intent.amt} STR`;
-    case 'debuff': return intent.status === 'weak' ? 'Weak' : 'Vuln';
+    case 'defend': return `Block ${intent.amt}`;
+    case 'buff': return intent.all ? `+${intent.amt} STR ALL` : `+${intent.amt} STR`;
+    case 'debuff': return intent.status === 'weak' ? `Weak ${intent.amt}` : `Vuln ${intent.amt}`;
     case 'summon': return 'Summon';
     default: return '';
   }
@@ -90,5 +96,5 @@ export function intentLabel(intent, enemy) {
 
 export function intentIcon(intent) {
   if (!intent) return '◆';
-  return { attack: 'ATK', defend: '⛨', buff: '▲', debuff: '▼', summon: '✚' }[intent.kind] || '◆';
+  return { attack: '⚔', defend: '⛨', buff: '▲', debuff: '▼', summon: '✚' }[intent.kind] || '◆';
 }

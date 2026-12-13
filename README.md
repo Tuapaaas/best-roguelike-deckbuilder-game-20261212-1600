@@ -18,7 +18,12 @@ Colossus at the top.
 - **Combat:** you have 3 Energy per turn and draw 5 cards. Click a card,
   then click an enemy to target it (skills and powers play immediately).
   Enemy intents above each foe show exactly what they will do next —
-  attack, defend, buff, debuff or summon. Press **End Turn** when done.
+  attack, defend, buff, debuff or summon. Every 3rd card you play in a
+  turn triggers your **Sigil Chain** (+1 Energy, 1 Burn to all foes), and
+  **Ash** cards grow stronger the more cards you have Exhausted. Press
+  **End Turn** when done.
+- **Difficulty:** pick Kindled, Ascension I or Ascension II on the title
+  screen — foes gain HP and Strength, battles pay more gold.
 - **Keyboard:** `1`–`9` select/play cards, `E` or `Space` ends the turn,
   `D` views your deck, `M` views the map, `Esc` closes overlays.
 - **Statuses:** Burn deals damage every turn, Block absorbs hits and
@@ -27,14 +32,18 @@ Colossus at the top.
 
 ## Features
 
-- 36 collectible cards across three archetypes — **Burn** (apply, double
-  and detonate), **Block** (turtle, then Shield Bash) and **Cycle**
-  (discard for energy and draws) — plus Strength scaling and upgraded (+)
-  versions of every card.
-- 12 original foes with readable intent patterns, 2 elites and a boss
-  with summons and an enrage phase, all drawn as layered SVG art.
-- 12 relics with real passive effects, a shop, rest sites, choice events,
-  gold economy, run stats, victory/defeat screens.
+- 46 collectible cards across four archetypes — **Burn** (apply, double
+  and detonate), **Block** (turtle, then Shield Bash), **Cycle**
+  (discard for energy and draws) and **Ash** (Exhaust cards to fuel
+  Grave Ember, Ashfall Ward and Heart of Ashes) — plus Sigil Chain
+  payoffs, Strength scaling and upgraded (+) versions of every card.
+- 15 original foes with readable intent patterns (including a
+  party-buffing Pyre Acolyte and a chain-locked Chain Warden), 2 elites
+  and a boss with summons and a Phase II enrage, all drawn as layered
+  SVG art inside a fire-lit tower interior.
+- 16 named relics with real passive effects, three ascension
+  difficulties, a shop, rest sites, choice events, gold economy, run
+  stats, victory/defeat screens.
 - Seeded runs: add `?seed=1234` to replay the same tower. Deterministic
   screenshot scenes via `?shot=start|combat|map|boss&seed=7`.
 - Synthesized WebAudio sound effects (no audio files), rising ember

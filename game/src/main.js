@@ -10,7 +10,18 @@ import { NODE_META, FLOORS, generateMap, nodeById, reachableNodes, nodePosition 
 import {
   resolveCardFx, enemyAct, tickBurn, decayStatuses, combatOutcome, goldReward,
 } from './combat.js';
-import { esc, cardHtml, statusChips, hpBar, relicRow, enemyArt, heroArt, emberField } from './render.js';
+import {
+  esc, cardHtml, statusChips, hpBar, relicRow, relicNameList, enemyArt, heroArt,
+  emberField, towerBackdrop,
+} from './render.js';
+
+// Ascension: chosen on the title screen, it really bends the run —
+// tougher foes and harder hits in exchange for richer gold.
+const ASCENSIONS = [
+  { name: 'Kindled', desc: 'The tower as written.', hpMul: 1, foeStr: 0, goldMul: 1 },
+  { name: 'Ascension I', desc: 'Foes +15% HP, +1 STR · +25% gold.', hpMul: 1.15, foeStr: 1, goldMul: 1.25 },
+  { name: 'Ascension II', desc: 'Foes +30% HP, +2 STR · +60% gold.', hpMul: 1.3, foeStr: 2, goldMul: 1.6 },
+];
 import { sfx, setMuted, isMuted } from './audio.js';
 
 const params = new URLSearchParams(location.search);
@@ -36,6 +47,7 @@ const G = {
   stats: { battles: 0, elites: 0, cardsPlayed: 0, damageDealt: 0, goldEarned: 0, floorsClimbed: 0 },
   phoenixUsed: false,
   muted: false,
+  ascension: 0,
 };
 
 function freshPlayer() {
@@ -86,8 +98,14 @@ function startCombat(kind) {
   p.burn = 0; p.weak = 0; p.vuln = 0; p.str = 0; p.regen = 0;
   p.thorns = hasRelic('briar-charm') ? 2 : 0;
   const ids = encounterFor(G.floor, G.rng, kind);
+  const asc = ASCENSIONS[G.ascension];
   const enemies = ids.map((id) => spawnEnemy(id, G.rng, G.floor));
-  for (const e of enemies) e.intent = nextIntent(e);
+  for (const e of enemies) {
+    e.maxHp = Math.round(e.maxHp * asc.hpMul);
+    e.hp = e.maxHp;
+    e.str += asc.foeStr;
+    e.intent = nextIntent(e);
+  }
   G.combat = {
     kind,
     enemies,
@@ -103,6 +121,8 @@ function startCombat(kind) {
     firstAttack: true,
     busy: false,
     relics: p.relics,
+    chain: 0, // Sigil Chain: cards played this turn
+    firstCardFree: hasRelic('ash-hourglass'),
   };
   G.screen = 'combat';
   G.selectedUid = null;
@@ -136,6 +156,39 @@ function discardRandom(n) {
     const idx = Math.floor(G.rng.next() * c.hand.length);
     c.discardPile.push(c.hand.splice(idx, 1)[0]);
   }
+}
+
+// Exhausting feeds the Ash archetype: Pyre Ledger block, Grave Lantern heal.
+function onExhausted(events) {
+  const c = G.combat;
+  if (c.powers.includes('ash-ward')) {
+    G.player.block += 3;
+    events.push({ kind: 'block', target: G.player, amount: 3 });
+  }
+  if (hasRelic('grave-lantern') && G.player.hp < G.player.maxHp) {
+    G.player.hp += 1;
+    events.push({ kind: 'heal', target: G.player, amount: 1 });
+  }
+}
+
+function exhaustRandom(n, events) {
+  const c = G.combat;
+  for (let i = 0; i < n && c.hand.length; i++) {
+    const idx = Math.floor(G.rng.next() * c.hand.length);
+    c.exhaustPile.push(c.hand.splice(idx, 1)[0]);
+    onExhausted(events);
+  }
+}
+
+function rekindleCard() {
+  const c = G.combat;
+  if (!c.exhaustPile.length || c.hand.length >= 10) return;
+  const idx = Math.floor(G.rng.next() * c.exhaustPile.length);
+  c.hand.push(c.exhaustPile.splice(idx, 1)[0]);
+}
+
+function effectiveCost(card) {
+  return G.combat && G.combat.firstCardFree ? 0 : card.cost;
 }
 
 function showEvents(events) {
@@ -204,7 +257,7 @@ function playCard(uid, targetUid) {
   if (idx < 0) return;
   const instance = c.hand[idx];
   const card = resolveCard(instance);
-  if (card.cost > c.energy) {
+  if (effectiveCost(card) > c.energy) {
     toast('Not enough Energy!');
     return;
   }
@@ -214,20 +267,35 @@ function playCard(uid, targetUid) {
       || c.enemies.find((e) => e.hp > 0);
     if (!target) return;
   }
-  c.energy -= card.cost;
+  c.energy -= effectiveCost(card);
+  c.firstCardFree = false;
   c.hand.splice(idx, 1);
   G.selectedUid = null;
   G.stats.cardsPlayed += 1;
+  c.chain += 1; // Sigil Chain counts this card for Chain payoffs
   sfx.card();
   const events = [];
   resolveCardFx(c, G.player, card, target, G.rng, events, {
     draw: drawCards,
     discardRandom,
     discardHand: () => { c.discardPile.push(...c.hand.splice(0)); },
+    exhaustRandom: (n) => exhaustRandom(n, events),
+    rekindle: rekindleCard,
   });
-  if (card.fx.exhaust || card.type === 'power') c.exhaustPile.push(instance);
-  else c.discardPile.push(instance);
-  G.log = `You play ${card.name}${card.up ? '+' : ''}.`;
+  if (card.fx.exhaust || card.type === 'power') {
+    c.exhaustPile.push(instance);
+    onExhausted(events);
+  } else c.discardPile.push(instance);
+  // Sigil Chain bonus: every 3rd card this turn surges.
+  if (c.chain % 3 === 0) {
+    c.energy += 1;
+    for (const foe of c.enemies) if (foe.hp > 0) foe.burn += 1;
+    if (hasRelic('cinder-crown')) drawCards(1);
+    events.push({ kind: 'chain', amount: c.chain });
+    toast(`Sigil Chain ×${c.chain}! +1 Energy, 1 Burn to all foes`);
+    sfx.power();
+  }
+  G.log = `You play ${card.name}${card.up ? '+' : ''}. Chain ×${c.chain}.`;
   render();
   showEvents(events);
   checkCombatEnd();
@@ -254,7 +322,7 @@ function checkCombatEnd() {
   const kind = G.combat.kind;
   G.stats.battles += 1;
   if (kind === 'elite') G.stats.elites += 1;
-  const gold = goldReward(kind, G.rng, G.player.relics);
+  const gold = Math.round(goldReward(kind, G.rng, G.player.relics) * ASCENSIONS[G.ascension].goldMul);
   G.player.gold += gold;
   G.stats.goldEarned += gold;
   let relic = null;
@@ -294,6 +362,9 @@ function endTurn() {
         const events = [];
         enemyAct(c, G.player, enemy, enemy.intent, G.rng, events, (summonId) => {
           const summoned = spawnEnemy(summonId, G.rng, G.floor);
+          summoned.maxHp = Math.round(summoned.maxHp * ASCENSIONS[G.ascension].hpMul);
+          summoned.hp = summoned.maxHp;
+          summoned.str += ASCENSIONS[G.ascension].foeStr;
           summoned.intent = nextIntent(summoned);
           c.enemies.push(summoned);
           toast(`${enemy.name} summons a ${summoned.name}!`);
@@ -329,6 +400,11 @@ function startPlayerTurn() {
     e.intent = nextIntent(e);
   }
   if (!c.powers.includes('retain-block')) p.block = 0;
+  if (c.powers.includes('ash-heart') && c.exhaustPile.length) {
+    p.block += c.exhaustPile.length * 2;
+    events.push({ kind: 'block', target: p, amount: c.exhaustPile.length * 2 });
+  }
+  c.chain = 0;
   c.energy = c.maxEnergy;
   if (c.powers.includes('phoenix')) c.energy += 1;
   if (hasRelic('storm-bell') && c.turn % 3 === 0) c.energy += 1;
@@ -498,6 +574,7 @@ function renderHud() {
     <span class="hud-item hud-gold" title="Gold">⬢ ${p.gold}</span>
     <span class="hud-item"><span class="hud-label">Floor</span> ${Math.max(1, G.floor)} / ${FLOORS}</span>
     <span class="hud-item"><span class="hud-label">Deck</span> ${p.deck.length}</span>
+    ${G.ascension > 0 ? `<span class="hud-item hud-asc" title="${esc(ASCENSIONS[G.ascension].desc)}">♛ ${ASCENSIONS[G.ascension].name}</span>` : ''}
     <span class="hud-item">${relicRow(p.relics)}</span>
     <span class="hud-spacer"></span>
     <span class="hud-item seed-note">seed ${esc(formatSeed(G.seed))}</span>
@@ -507,15 +584,18 @@ function renderHud() {
 }
 
 function renderTitle() {
-  const fan = ['inferno', 'aegis-dome', 'detonate', 'phoenix-heart', 'starfall-sigil']
+  const fan = ['inferno', 'heart-of-ashes', 'detonate', 'emberstorm-sigil', 'starfall-sigil']
     .map((id, i) => {
       const rot = (i - 2) * 7;
       const lift = Math.abs(i - 2) * 10;
       return `<div style="transform:rotate(${rot}deg) translateY(${lift}px)">${cardHtml({ id, up: i === 2, uid: `fan${i}` }, { small: true })}</div>`;
     }).join('');
   const foes = [
-    { art: 'imp', hue: 18, size: 104 }, { art: 'witch', hue: 275, size: 128 }, { art: 'knight', hue: 8, size: 112 },
+    { art: 'sprite', hue: 160, size: 100 }, { art: 'witch', hue: 275, size: 128 }, { art: 'warden', hue: 230, size: 112 },
   ].map((f) => `<div class="foe-mini">${enemyArt(f, f.size)}</div>`).join('');
+  const ascChips = ASCENSIONS.map((a, i) => `
+    <button class="asc-chip${G.ascension === i ? ' chosen' : ''}" data-action="ascension" data-index="${i}"
+      title="${esc(a.desc)}">${i === 0 ? '♨' : '♛'} ${a.name}</button>`).join('');
   screenEl().innerHTML = `
   <div class="title-wrap">
     <div class="title-left">
@@ -524,11 +604,14 @@ function renderTitle() {
       <p class="game-sub">Climb the burning tower. Draft sigil cards, stack <b>Burn</b>,
         hoard relics — and bring down the Pyre Colossus.</p>
       <div class="title-features">
-        <span class="feature-pill">⚔ 36 sigil cards · 3 archetypes</span>
-        <span class="feature-pill">♨ Burn · Block · Cycle</span>
-        <span class="feature-pill">♛ Elites &amp; relics</span>
-        <span class="feature-pill">⬢ Branching map</span>
+        <span class="feature-pill">⚔ 46 sigil cards · 4 archetypes</span>
+        <span class="feature-pill">♨ Burn · Block · Cycle · Ash</span>
+        <span class="feature-pill">✦ Sigil Chain combos</span>
+        <span class="feature-pill">♛ 15 foes · 16 relics</span>
+        <span class="feature-pill">⬢ Branching map · elites · boss</span>
       </div>
+      <div class="asc-row"><span class="asc-label">Difficulty</span>${ascChips}
+        <span class="asc-desc">${esc(ASCENSIONS[G.ascension].desc)}</span></div>
       <div class="title-actions">
         <button class="btn" data-action="start">▶ Begin the Climb</button>
         <span class="seed-note">seed ${esc(formatSeed(G.seed))} · keyboard + mouse</span>
@@ -538,8 +621,8 @@ function renderTitle() {
       <div class="title-hero">${heroArt(138)}</div>
       <div class="title-foes">${foes}</div>
       <div class="title-fan">${fan}</div>
-      <div class="title-deckline"><span>Starter deck ×10</span>${relicRow(['ember-locket', 'briar-charm', 'smoke-lens'])}
-        <span>relics await above</span></div>
+      <div class="title-deckline"><span>Starter deck ×10</span>${relicNameList(['ember-locket', 'cinder-crown'])}
+        <span>+ 14 more relics above</span></div>
     </div>
   </div>`;
 }
@@ -551,16 +634,19 @@ function renderCombat() {
   const targeting = selected && resolveCard(selected).target === 'enemy';
   const foes = c.enemies.map((e) => {
     const dead = e.hp <= 0;
-    return `<div class="foe${e.boss ? ' boss' : ''}${dead ? ' dead' : ''}${targeting && !dead ? ' targetable' : ''}"
+    const enraged = e.boss && e.hp <= e.maxHp / 2;
+    return `<div class="foe${e.boss ? ' boss' : ''}${enraged ? ' enraged' : ''}${dead ? ' dead' : ''}${targeting && !dead ? ' targetable' : ''}"
         data-foe-uid="${e.uid}" data-action="foe">
-      <div class="intent ${e.intent ? e.intent.kind : ''}" title="Enemy intent">
-        <span>${intentIcon(e.intent)}</span><span>${esc(intentLabel(e.intent, e))}</span></div>
-      ${enemyArt(e, e.boss ? 168 : 122)}
-      <div class="foe-name">${esc(e.name)}${e.elite ? ' ♛' : ''}</div>
+      <div class="intent ${e.intent ? e.intent.kind : ''}${e.intent && e.intent.enraged ? ' enraged' : ''}" title="Enemy intent">
+        <span>${intentIcon(e.intent)}</span><span>${esc(intentLabel(e.intent, e))}${e.intent && e.intent.enraged ? ' ENRAGED' : ''}</span></div>
+      ${enemyArt(e, e.boss ? 156 : 122)}
+      <div class="foe-name">${esc(e.name)}${e.elite ? ' ♛' : ''}${e.boss ? ' ♨' : ''}${e.boss ? `<span class="boss-phase${enraged ? ' hot' : ''}">${enraged ? '♨ PHASE II' : 'Phase I'}</span>` : ''}</div>
       ${hpBar(e.hp, e.maxHp)}
       ${statusChips(e)}
     </div>`;
   }).join('');
+  const chainPips = Array.from({ length: 6 }, (_, i) =>
+    `<span class="chain-pip${i < Math.min(c.chain, 6) ? ' lit' : ''}${(i + 1) % 3 === 0 ? ' surge' : ''}">✦</span>`).join('');
   const orbs = Array.from({ length: Math.max(c.maxEnergy, c.energy) }, (_, i) =>
     `<span class="orb${i < c.energy ? '' : ' spent'}">${i < c.energy ? '✦' : ''}</span>`).join('');
   const hand = c.hand.map((instance, i) => {
@@ -569,7 +655,7 @@ function renderCombat() {
     const lift = Math.abs(i - (c.hand.length - 1) / 2) * 4;
     return `<div style="transform:rotate(${rot}deg) translateY(${lift}px)">
       ${cardHtml(instance, {
-        playable: card.cost <= c.energy && !c.busy,
+        playable: effectiveCost(card) <= c.energy && !c.busy,
         selected: instance.uid === G.selectedUid,
         keyHint: i + 1,
       })}</div>`;
@@ -585,7 +671,12 @@ function renderCombat() {
       </div>
       <div class="versus">
         <span class="turn-banner">${c.kind === 'boss' ? '♨ BOSS · ' : c.kind === 'elite' ? '♛ ELITE · ' : ''}TURN ${c.turn}</span>
+        <div class="chain-meter" title="Sigil Chain: every 3rd card this turn grants +1 Energy and 1 Burn to all foes">
+          <span class="chain-label">Sigil Chain ×${c.chain}</span>${chainPips}
+          <span class="chain-note">every 3rd card surges</span>
+        </div>
         <div class="combat-log">${esc(G.log)}</div>
+        <div class="combat-relics">${relicNameList(p.relics)}</div>
       </div>
       <div class="foes">${foes}</div>
     </div>
@@ -600,6 +691,7 @@ function renderCombat() {
       <div class="hand">${hand || '<div class="hand-hint">Hand empty — end your turn.</div>'}</div>
       <div class="pile discard" data-action="discard-pile" title="Discard pile">
         <div class="pile-stack">✦</div>Discard · ${c.discardPile.length}
+        <div class="exhaust-note" title="Exhausted cards fuel Ash cards">♨ Exhaust · ${c.exhaustPile.length}</div>
       </div>
       <div class="end-turn-box">
         <button class="end-turn" data-action="end-turn" ${c.busy ? 'disabled' : ''}>End Turn ▸</button>
@@ -663,7 +755,8 @@ function renderMap() {
       <div class="side-card"><h3>Rooms</h3><div class="legend-grid">${legend}</div></div>
       <div class="side-card"><h3>Your Deck · ${G.player.deck.length}</h3>
         <div class="deck-mini">${deckChips}</div></div>
-      <div class="side-card"><h3>Relics</h3><div>${relicRow(G.player.relics, true)}</div></div>
+      <div class="side-card"><h3>Relics · ${G.player.relics.length}</h3>
+        <div class="relic-names">${relicNameList(G.player.relics)}</div></div>
     </div>
   </div>`;
 }
@@ -738,7 +831,7 @@ function renderShop() {
 }
 
 function renderRest() {
-  const heal = Math.round(G.player.maxHp * 0.3);
+  const heal = Math.round(G.player.maxHp * 0.35);
   screenEl().innerHTML = `
   <div class="choice-wrap">
     <div class="choice-kicker">☾ Floor ${G.floor} · A quiet landing</div>
@@ -746,7 +839,7 @@ function renderRest() {
     <p class="choice-sub">The tower breathes around you. Choose how to spend this calm.</p>
     <div class="event-options">
       <button class="event-option" data-action="rest-heal">
-        <h4>✿ Rest</h4><p>Heal ${heal} HP (30% of max). Currently ${G.player.hp} / ${G.player.maxHp} HP.</p>
+        <h4>✿ Rest</h4><p>Heal ${heal} HP (35% of max). Currently ${G.player.hp} / ${G.player.maxHp} HP.</p>
       </button>
       <button class="event-option" data-action="rest-upgrade">
         <h4>♨ Stoke a Sigil</h4><p>Upgrade a card in your deck — it gains stronger numbers forever.</p>
@@ -867,7 +960,7 @@ function onCardClick(uid) {
   const instance = c.hand.find((card) => card.uid === uid);
   if (!instance) return;
   const card = resolveCard(instance);
-  if (card.cost > c.energy) { toast('Not enough Energy!'); return; }
+  if (effectiveCost(card) > c.energy) { toast('Not enough Energy!'); return; }
   if (card.target === 'enemy') {
     if (G.selectedUid === uid) {
       // Second click auto-targets the first living foe.
@@ -896,6 +989,11 @@ document.addEventListener('click', (ev) => {
   }
   const action = el.dataset.action;
   switch (action) {
+    case 'ascension':
+      G.ascension = Number(el.dataset.index) || 0;
+      sfx.click();
+      render();
+      break;
     case 'start': sfx.click(); goMap(); break;
     case 'restart': newRun(String(Math.floor(Math.random() * 900000) + 100000)); goMap(); break;
     case 'restart-same': newRun(G.seed); goMap(); break;
@@ -937,7 +1035,7 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'rest-heal':
-      G.player.hp = Math.min(G.player.maxHp, G.player.hp + Math.round(G.player.maxHp * 0.3));
+      G.player.hp = Math.min(G.player.maxHp, G.player.hp + Math.round(G.player.maxHp * 0.35));
       sfx.heal();
       goMap();
       break;
@@ -1009,11 +1107,11 @@ function shotSetup(kind) {
   }
   // A mid-run keeper for the remaining shots.
   p.hp = 54; p.maxHp = 80; p.gold = 137;
-  p.relics = ['ember-locket', 'briar-charm', 'gilded-tongs', 'smoke-lens'];
+  p.relics = ['ember-locket', 'briar-charm', 'gilded-tongs', 'cinder-crown'];
   p.deck = [
     'ember-jab', 'ember-jab', 'ember-jab', 'aegis-sigil', 'aegis-sigil', 'aegis-sigil',
     'spark-brand', 'spark-brand', 'kindling-strike', 'detonate', 'stone-ward',
-    'stoke', 'inferno', 'fan-the-flames', 'bulwark',
+    'stoke', 'inferno', 'sigil-cascade', 'grave-ember',
   ].map((id, i) => ({ id, up: i === 8 || i === 10, uid: nextUid() }));
   G.floor = 5;
   if (kind === 'combat') {
@@ -1022,18 +1120,20 @@ function shotSetup(kind) {
     const witch = spawnEnemy('cinder-witch', G.rng, 4);
     const golem = spawnEnemy('ash-golem', G.rng, 4);
     const imp = spawnEnemy('ember-imp', G.rng, 4);
-    witch.hp = 31; witch.maxHp = 44; witch.burn = 6; witch.moveIndex = 1;
-    golem.hp = 47; golem.maxHp = 58; golem.block = 10; golem.burn = 3; golem.moveIndex = 0;
-    imp.hp = 18; imp.maxHp = 27; imp.vuln = 2; imp.moveIndex = 0;
+    // Three different intents on show: debuff, defend, attack.
+    witch.hp = 31; witch.maxHp = 44; witch.burn = 6; witch.moveIndex = 0;
+    golem.hp = 47; golem.maxHp = 58; golem.block = 10; golem.burn = 3; golem.moveIndex = 1;
+    imp.hp = 18; imp.maxHp = 27; imp.vuln = 2; imp.moveIndex = 1;
     c.enemies = [witch, golem, imp];
     for (const e of c.enemies) e.intent = nextIntent(e);
     p.block = 9; p.str = 2; p.thorns = 2;
-    c.turn = 3; c.energy = 2; c.maxEnergy = 3;
-    c.hand = ['inferno', 'kindling-strike', 'stone-ward', 'detonate', 'stoke']
+    c.turn = 3; c.energy = 3; c.maxEnergy = 3; c.chain = 2;
+    c.hand = ['inferno', 'sigil-cascade', 'ashfall-ward', 'detonate', 'grave-ember']
       .map((id, i) => ({ id, up: i === 1, uid: nextUid() }));
-    c.drawPile = p.deck.slice(0, 9).map((card) => ({ ...card, uid: nextUid() }));
-    c.discardPile = p.deck.slice(9, 15).map((card) => ({ ...card, uid: nextUid() }));
-    G.log = 'Burn stacks climb — Detonate is ready.';
+    c.drawPile = p.deck.slice(0, 8).map((card) => ({ ...card, uid: nextUid() }));
+    c.discardPile = p.deck.slice(8, 13).map((card) => ({ ...card, uid: nextUid() }));
+    c.exhaustPile = p.deck.slice(13, 15).map((card) => ({ ...card, uid: nextUid() }));
+    G.log = 'Chain ×2 — one more card surges. Burn stacks climb.';
     G.screen = 'combat';
   } else if (kind === 'map') {
     // Walk a plausible path to floor 5 so visited/reachable read clearly.
@@ -1048,24 +1148,38 @@ function shotSetup(kind) {
     G.floor = current.floor + 1;
     G.screen = 'map';
   } else if (kind === 'boss') {
+    // The boss shot is the fight itself: Phase II, enraged, mid-chain.
     G.floor = 9;
-    p.hp = 41;
-    G.reward = {
-      kind: 'boss', gold: 168,
-      relic: RELIC_BY_ID['phoenix-feather'],
-      cards: [
-        { id: 'inferno', up: false, uid: nextUid() },
-        { id: 'phoenix-heart', up: false, uid: nextUid() },
-        { id: 'starfall-sigil', up: true, uid: nextUid() },
-      ],
-    };
-    if (!p.relics.includes('phoenix-feather')) p.relics.push('phoenix-feather');
-    G.screen = 'reward';
+    p.hp = 46; p.gold = 212;
+    p.relics = ['ember-locket', 'briar-charm', 'cinder-crown', 'phoenix-feather', 'molten-core'];
+    p.deck = [...p.deck,
+      { id: 'heart-of-ashes', up: false, uid: nextUid() },
+      { id: 'emberstorm-sigil', up: true, uid: nextUid() },
+      { id: 'aegis-dome', up: false, uid: nextUid() },
+    ];
+    startCombat('boss');
+    const c = G.combat;
+    const boss = c.enemies[0];
+    boss.hp = 70; boss.maxHp = 158; boss.burn = 9; boss.vuln = 1; boss.str = 3;
+    boss.moveIndex = 2; // below half HP this is the enraged swing
+    const acolyte = spawnEnemy('pyre-acolyte', G.rng, 8);
+    acolyte.hp = 29; acolyte.maxHp = 40; acolyte.burn = 4; acolyte.moveIndex = 0;
+    c.enemies = [acolyte, boss];
+    for (const e of c.enemies) e.intent = nextIntent(e);
+    p.block = 12; p.str = 3; p.thorns = 2; p.regen = 2;
+    c.turn = 6; c.energy = 3; c.maxEnergy = 3; c.chain = 2;
+    c.hand = ['grave-ember', 'detonate', 'heart-of-ashes', 'sigil-cascade', 'aegis-dome']
+      .map((id, i) => ({ id, up: i === 0 || i === 3, uid: nextUid() }));
+    c.drawPile = p.deck.slice(0, 7).map((card) => ({ ...card, uid: nextUid() }));
+    c.discardPile = p.deck.slice(7, 12).map((card) => ({ ...card, uid: nextUid() }));
+    c.exhaustPile = p.deck.slice(12, 16).map((card) => ({ ...card, uid: nextUid() }));
+    G.log = 'Phase II — the Colossus enrages! Chain ×2: one more card surges.';
+    G.screen = 'combat';
   }
 }
 
 // ---------------------------------------------------------------- boot
-document.getElementById('backdrop').innerHTML = emberField(30);
+document.getElementById('backdrop').innerHTML = towerBackdrop() + emberField(34);
 if (SHOT) {
   setMuted(true);
   shotSetup(SHOT);

@@ -38,10 +38,11 @@ export function tickBurn(combat, events) {
   // Burn deals its stacks as damage at the start of the owner's turn,
   // then decreases by 1 (unless Wildfire is in play for enemies).
   const wildfire = combat.powers.includes('wildfire');
+  const coreBonus = combat.relics && combat.relics.includes('molten-core') ? 2 : 0;
   for (const enemy of combat.enemies) {
     if (enemy.hp > 0 && enemy.burn > 0) {
       const wasAlive = enemy.hp > 0;
-      dealDamage(enemy, enemy.burn, events, 'burn');
+      dealDamage(enemy, enemy.burn + coreBonus, events, 'burn');
       if (wasAlive && enemy.hp <= 0 && combat.relics.includes('siphon-rune')) {
         combat.energy += 1;
         events.push({ kind: 'energy', amount: 1 });
@@ -74,8 +75,15 @@ export function resolveCardFx(combat, player, card, target, rng, events, hooks) 
     player.hp += healed;
     events.push({ kind: 'heal', target: player, amount: healed });
   }
+  if (fx.hpLoss) {
+    player.hp = Math.max(1, player.hp - fx.hpLoss);
+    events.push({ kind: 'player-hit', target: player, amount: fx.hpLoss });
+  }
   if (fx.block) gainBlock(player, fx.block, events);
   if (fx.blockFromHand) gainBlock(player, combat.hand.length * fx.blockFromHand, events);
+  if (fx.blockFromExhaust) {
+    gainBlock(player, combat.exhaustPile.length * fx.blockFromExhaust, events);
+  }
   if (fx.energy) {
     combat.energy += fx.energy;
     events.push({ kind: 'energy', amount: fx.energy });
@@ -89,13 +97,19 @@ export function resolveCardFx(combat, player, card, target, rng, events, hooks) 
     let base = fx.dmg || 0;
     if (fx.dmgFromBlock) base += player.block * fx.dmgFromBlock;
     if (fx.dmgFromBurn) base += foe.burn * fx.dmgFromBurn;
+    if (fx.dmgFromExhaust) base += combat.exhaustPile.length * fx.dmgFromExhaust;
     if (fx.rampage) base += combat.attacksPlayed * fx.rampage;
     if (fx.execute && foe.hp <= foe.maxHp / 2) base *= 2;
     if (base > 0) {
-      const hits = fx.hits || 1;
+      let hits = fx.hits || 1;
+      if (fx.chainHits) hits += Math.floor((combat.chain || 0) / 2);
       for (let h = 0; h < hits && foe.hp > 0; h++) {
         dealDamage(foe, attackDamage(base, player, foe), events, 'hit');
       }
+    }
+    if (fx.chainBonus && foe.hp > 0 && (combat.chain || 0) >= fx.chainBonus.at) {
+      dealDamage(foe, attackDamage(fx.chainBonus.dmg, player, foe), events, 'hit');
+      events.push({ kind: 'chain', amount: combat.chain });
     }
     if (foe.hp > 0) {
       if (fx.burn) applyStatus(foe, 'burn', fx.burn, events);
@@ -114,6 +128,8 @@ export function resolveCardFx(combat, player, card, target, rng, events, hooks) 
     }
     combat.firstAttack = false;
   }
+  if (fx.exhaustHand && hooks.exhaustRandom) hooks.exhaustRandom(fx.exhaustHand);
+  if (fx.rekindle && hooks.rekindle) hooks.rekindle();
   if (fx.discardAllDraw !== undefined) {
     const n = combat.hand.length;
     hooks.discardHand();
@@ -142,7 +158,13 @@ export function enemyAct(combat, player, enemy, intent, rng, events, summon) {
       gainBlock(enemy, intent.amt, events);
       break;
     case 'buff':
-      applyStatus(enemy, 'str', intent.amt, events);
+      if (intent.all) {
+        for (const foe of combat.enemies) {
+          if (foe.hp > 0) applyStatus(foe, 'str', intent.amt, events);
+        }
+      } else {
+        applyStatus(enemy, 'str', intent.amt, events);
+      }
       break;
     case 'debuff':
       applyStatus(player, intent.status, intent.amt, events);

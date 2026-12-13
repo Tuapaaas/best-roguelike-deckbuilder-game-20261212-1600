@@ -26,6 +26,14 @@ export const RELICS = [
     text: 'Shop prices are 25% lower.' },
   { id: 'storm-bell', name: 'Storm Bell', icon: '♪', hue: 200,
     text: 'Every 3rd turn, gain 1 extra Energy.' },
+  { id: 'ash-hourglass', name: 'Ash Hourglass', icon: '⌛', hue: 32,
+    text: 'The first card you play each combat costs 0.' },
+  { id: 'cinder-crown', name: 'Cinder Crown', icon: '♛', hue: 16,
+    text: 'Your Sigil Chain bonus also draws 1 card.' },
+  { id: 'grave-lantern', name: 'Grave Lantern', icon: '☼', hue: 150,
+    text: 'Whenever a card is Exhausted, heal 1 HP.' },
+  { id: 'molten-core', name: 'Molten Core', icon: '◎', hue: 8,
+    text: 'Burn ticks deal 2 extra damage.' },
 ];
 
 export const RELIC_BY_ID = Object.fromEntries(RELICS.map((r) => [r.id, r]));
